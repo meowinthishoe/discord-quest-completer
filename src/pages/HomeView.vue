@@ -18,6 +18,7 @@ import TimedNotification from '@/components/TimedNotification.vue';
 import { useCustomExecutables } from '@/composables/custom-executables';
 import { useCustomProgram } from '@/composables/custom-program';
 import { useGameFolder } from '@/composables/game-folder';
+import { useQuestTimer } from '@/composables/quest-timer';
 
 type DialogKey =
     'none' | 
@@ -42,6 +43,7 @@ const { addLog } = useGlobalState();
 const { getCustomExecutables } = useCustomExecutables();
 const { customProgram } = useCustomProgram();
 const { folderMode, renameForExecutable } = useGameFolder();
+const questTimer = useQuestTimer();
 const launchError = ref('');
 const shouldShowNotificationContainer = computed(() => {
     return isLoadingGH.value || isLoadingDiscord.value || isLoadingBundled.value ||
@@ -281,6 +283,24 @@ async function playGame({game, executable}: {game: Game, executable: GameExecuta
             gameToPlay.is_running = true;
             executableItem.is_running = true; 
             currentlyPlaying.value = game.id;
+            questTimer.start({
+                key: questTimerKey(gameToPlay, executableItem),
+                gameName: gameToPlay.name,
+                // A program of the user's choice may close itself after starting another one
+                process: customProgram.value ? undefined : {
+                    exec_name: executable.filename,
+                    path: executable.path,
+                    app_id: Number(gameToPlay.id),
+                    base_folder: executableItem.base_folder ?? null,
+                },
+                onClosed: () => {
+                    executableItem.is_running = false;
+                    gameToPlay.is_running = gameToPlay.executables.some(exe => exe.is_running);
+                    if (!gameToPlay.is_running && currentlyPlaying.value === gameToPlay.id) {
+                        currentlyPlaying.value = null;
+                    }
+                },
+            });
         }
         // In a real app, this would invoke a Tauri command to launch the game
        
@@ -289,6 +309,17 @@ async function playGame({game, executable}: {game: Game, executable: GameExecuta
         launchError.value = String(error);
         addLog('error', `Failed to launch game: ${error}`);
     }
+}
+
+function questTimerKey(game: Game, executable: GameExecutable) {
+    return `${game.id}/${executable.name}`;
+}
+
+/** Time left for the executables of this game that are running. */
+function questTimesLeft(game: Game) {
+    return game.executables
+        .map(executable => questTimer.timeLeft(questTimerKey(game, executable)))
+        .filter(time => time !== '');
 }
 
 // Stop playing
@@ -304,6 +335,7 @@ async function stopPlaying({game, executable}: {game: Game, executable: GameExec
     const gameToPlay = gameList.value.find(g => g.uid === gameUid);
     const executableItem = gameToPlay?.executables.find(exe => exe.name === executable.name);
     if (gameToPlay && executableItem) {
+        questTimer.stop(questTimerKey(gameToPlay, executableItem));
         try {
             await invoke('stop_process', {
                 exec_name: executable.filename!,
@@ -647,6 +679,9 @@ provide<GameActionsProvider>(GameActionsKey, {
                             <!-- Previously play button was here -->
                             <div class="text-sm text-green-500 dark:text-green-400" v-if="game.is_running">
                                 Running
+                                <span v-for="(time, i) in questTimesLeft(game)" :key="i">
+                                    · {{ time === '0:00' ? 'quest should be done' : `${time} left` }}
+                                </span>
                             </div>
                         </div>
                     </div>

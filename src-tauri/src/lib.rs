@@ -26,6 +26,34 @@ fn is_any_game_running() -> bool {
         .any(|game| matches!(game.try_wait(), Ok(None)))
 }
 
+/// Whether a game that this app started is still open.
+#[tauri::command(rename_all = "snake_case")]
+fn is_game_running(
+    exec_name: String,
+    path: String,
+    app_id: i64,
+    base_folder: Option<PathBuf>,
+) -> Result<bool, String> {
+    // macOS starts app bundles itself, so their process isn't known here
+    if is_app_bundle(&exec_name) {
+        return Ok(true);
+    }
+    let executable_path = game_folder_path(&path, &exec_name, app_id, base_folder)?.join(&exec_name);
+    Ok(RUNNING_GAMES
+        .lock()
+        .unwrap()
+        .get_mut(&executable_path)
+        .is_some_and(|game| matches!(game.try_wait(), Ok(None))))
+}
+
+/// Flashes the app's taskbar button until the user opens the window.
+#[tauri::command]
+fn request_attention(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .request_user_attention(Some(tauri::UserAttentionType::Critical))
+        .map_err(|e| e.to_string())
+}
+
 fn runner_resource_name() -> &'static str {
     #[cfg(target_os = "windows")]
     let runner_name = "data/src-win.exe";
@@ -392,6 +420,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             create_fake_game,
+            is_game_running,
+            request_attention,
             plan_folder_rename,
             rename_folder,
             stop_process,

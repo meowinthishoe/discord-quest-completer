@@ -91,6 +91,7 @@ EBWebView
 - Only Discord Verified games are supported. The application fetches a list of games that Discord can automatically detect.
 - Add your own executable path to a game. Discord no longer lists one for most newer games, so you can enter it yourself.
 - Works with several Discord clients at once, such as the normal one and Canary. Each of them looks for running games by itself, so pressing "Play" once is enough.
+- Counts down after you press "Play" and tells you, with a sound and a flashing taskbar button, when about 15 minutes are up. It goes by time only and can't see your quest progress in Discord.
 - Run a program of your choice instead of the built-in window. It is copied to the folder and file name the game needs, and the original isn't changed.
 
 ### Games without an executable

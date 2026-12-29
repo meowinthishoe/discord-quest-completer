@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Pages, useGlobalState } from '@/composables/app-state';
+import { useQuestTimer } from '@/composables/quest-timer';
 import IconRustLang from './IconRustLang.vue';
 import IconVueJs from './IconVueJs.vue';
 
@@ -7,6 +8,7 @@ import IconVueJs from './IconVueJs.vue';
 
 const appState = useGlobalState();
 const { page, setPage } = appState;
+const { messages, dismiss } = useQuestTimer();
 
 </script>
 
@@ -52,6 +54,18 @@ const { page, setPage } = appState;
       </div>
     </header>
     
+    <div role="alert">
+      <div v-for="message in messages" :key="message.key"
+        class="flex items-center justify-between gap-4 px-4 py-3 text-white"
+        :class="message.isDone ? 'bg-green-700' : 'bg-amber-700'"
+      >
+        <span>{{ message.text }}</span>
+        <button type="button" class="px-3 py-1 rounded-md bg-black/25 hover:bg-black/40" @click="dismiss(message.key)">
+          OK
+        </button>
+      </div>
+    </div>
+
     <main class="flex-grow overflow-y-auto">
       <slot></slot>
     </main>
