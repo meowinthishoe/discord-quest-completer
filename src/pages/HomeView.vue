@@ -10,7 +10,6 @@ import IconVerified from '@/components/IconVerified.vue';
 import { isEmpty } from 'lodash-es';
 import GameExecutables from '@/components/GameExecutables.vue';
 import { GameActionsKey } from '@/constants/constants';
-import { emit } from '@tauri-apps/api/event';
 import { useFetchGameList } from '@/composables/fetch-gamelist';
 import { UseFuseOptions } from '@vueuse/integrations';
 import Fuse from 'fuse.js';
@@ -340,18 +339,18 @@ async function handleTestRPC(game: Game | null) {
         showDialog('no_game_selected');
         return;
     }
-    if (state === 'disconnect' || isConnecting.value) {
-        // await invoke('connect_to_discord_rpc_2', { app_id: "0", discord_state: "disconnect" })
-        // invoke('connect_to_discord_rpc_3', {
-        //     activity_json: JSON.stringify({
-        //         app_id: selectedGame.value?.id
-        //     }),
-        //     action: 'disconnect',
-        // })
-        emit('event_disconnect');
-        
+    if (isConnecting.value) {
+        return;
+    }
+    if (state === 'disconnect') {
+        await invoke('disconnect_from_discord');
+
         isConnectedToRPC.value = false;
-        game!.is_running = false;
+        // Another game may be selected by now
+        const shownGame = gameList.value.find(g => g.id === currentlyPlaying.value);
+        if (shownGame) {
+            shownGame.is_running = false;
+        }
         currentlyPlaying.value = null;
         isConnecting.value = false;
         return;
@@ -368,21 +367,24 @@ async function continueRPCRisk(game: Game | null) {
     if (gameToTest) {
         console.log('Testing RPC for game:', gameToTest);
         isConnecting.value = true;
-        // invoke('connect_to_discord_rpc_2', { app_id: gameToTest.id, discord_state: "connect" })
-        invoke('connect_to_discord_rpc_3', {
-            activity_json: JSON.stringify({
-                app_id: gameToTest.id,
-            }),
-            action: 'connect',
-        })
-        .then(() => {
+        launchError.value = '';
+        hideDialog();
+        try {
+            const clients = await invoke<number>('connect_to_discord', {
+                activity_json: JSON.stringify({
+                    app_id: gameToTest.id,
+                }),
+            });
+            addLog('info', `Shown in ${clients} Discord client(s): ${gameToTest.name}`);
             isConnectedToRPC.value = true;
             gameToTest.is_running = true;
             currentlyPlaying.value = gameToTest.id;
+        } catch (error) {
+            launchError.value = String(error);
+            addLog('error', `Failed to connect to Discord: ${error}`);
+        } finally {
             isConnecting.value = false;
-        })
-
-        hideDialog();
+        }
     }
 }
 
@@ -672,7 +674,7 @@ provide<GameActionsProvider>(GameActionsKey, {
                     </div>
                     <button @click="handleTestRPC(selectedGame)"
                         class="w-full py-2 rounded-lg bg-gray-600 hover:bg-gray-700 text-white">
-                        {{ isConnecting || isConnectedToRPC ? 'Disconnect to Discord Gateway' : 'Test RPC' }}
+                        {{ isConnecting ? 'Connecting...' : isConnectedToRPC ? 'Disconnect from Discord' : 'Test RPC' }}
                     </button>
 
                     <!-- <button :disabled="!canCreateDummyGame(selectedGame)" @click="createDummyGame(selectedGame)" class="w-full py-2 rounded-lg"

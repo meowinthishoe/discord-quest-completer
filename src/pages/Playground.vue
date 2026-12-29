@@ -44,7 +44,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { emit } from '@tauri-apps/api/event';
 import { useGlobalState } from '@/composables/app-state';
 
 const ActivityKind = {
@@ -58,29 +57,31 @@ const isConnected = ref(false);
 
 const { logs, addLog, clearLogs } = useGlobalState();
 
-function discordTest() {
+async function discordTest() {
 
     const appIdCode = '1361728268088381706';
 
     if (isConnected.value) {
         console.log('Disconnecting from Discord');
-        emit('event_disconnect');
+        await invoke('disconnect_from_discord');
         isConnected.value = false;
         return;
     }
 
-    invoke('connect_to_discord_rpc_3', {
-        activity_json: JSON.stringify({
+    try {
+        const clients = await invoke<number>('connect_to_discord', { activity_json: JSON.stringify({
             app_id: appIdCode,
             details: 'Jhabol',
             // details: 'xmonad -> dwm -> spectrwm -> i3 -> bspwm -> qtile -> hyrpland -> xfce -> gnome -> sway',
             state: "/jhabol",
             activity_kind: ActivityKind.Watching,
             timestamp: createAgoTimestamp('1h 30m')
-        }),
-        action: 'connect',
-    });
-    isConnected.value = true;
+        }) });
+        isConnected.value = true;
+        addLog('info', `Connected to ${clients} Discord client(s)`);
+    } catch (error) {
+        addLog('error', `Failed to connect to Discord: ${error}`);
+    }
 }
 
 // function to create timestamp behind current time.

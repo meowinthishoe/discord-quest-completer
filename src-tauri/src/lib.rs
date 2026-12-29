@@ -1,5 +1,4 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-use once_cell::sync::OnceCell;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -7,21 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
-use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
+use tauri::{path::BaseDirectory, AppHandle, Manager};
 
+mod discord;
 mod folder;
-mod rpc;
-mod runner;
 mod updater;
 
 use folder::{game_folder_path, plan_folder_rename, rename_folder};
-
-// Global static instance of the Discord client
-static DISCORD_CLIENT: OnceCell<Mutex<Option<rpc::Client>>> = OnceCell::new();
-
-fn get_discord_client() -> &'static Mutex<Option<rpc::Client>> {
-    DISCORD_CLIENT.get_or_init(|| Mutex::new(None))
-}
 
 // Processes started by this app, keyed by the full path of their executable
 static RUNNING_GAMES: LazyLock<Mutex<HashMap<PathBuf, Child>>> =
@@ -362,82 +353,6 @@ async fn stop_process(
     Err("Process is not running".to_string())
 }
 
-/// Usage: Calling from JS:
-/// ```javascript
-/// await invoke('connect_to_discord_rpc_3', json, 'connect' | 'disconnect');
-#[tauri::command(rename_all = "snake_case")]
-fn connect_to_discord_rpc_3(handle: AppHandle, activity_json: String, action: String) {
-    let app = handle.clone();
-
-    let event_connecting = "client_connecting";
-    let event_connected = "client_connected";
-    let event_disconnect = "event_disconnect";
-    let event_connect = "event_connect";
-
-    let activity = runner::parse_activity_json(&activity_json).unwrap();
-
-    let connecting_payload = serde_json::json!({
-        "app_id": activity.app_id,
-    });
-
-    let client_option = {
-        let mut client_guard = get_discord_client().lock().unwrap();
-        // Take the client out, leaving None in its place
-        client_guard.take()
-        // MutexGuard is dropped here at the end of scope
-    };
-
-    let task = tauri::async_runtime::spawn(async move {
-        handle
-            .emit(event_connecting, connecting_payload)
-            .unwrap_or_else(|e| eprintln!("Failed to emit event: {}", e));
-
-        let client = runner::set_activity(activity_json)
-            .await
-            .map_err(|e| {
-                println!("Failed to set activity: {}", e);
-            })
-            .unwrap();
-
-        let connected_payload = serde_json::json!({
-            "app_id": activity.app_id,
-        });
-
-        {
-            let mut client_guard = get_discord_client().lock().unwrap();
-            *client_guard = Some(client);
-        }
-
-        handle
-            .emit(event_connected, connected_payload)
-            .unwrap_or_else(|e| {
-                eprintln!("Failed to emit event: {}", e);
-            });
-
-        handle.listen(event_disconnect, move |_| {
-            println!("Disconnecting from Discord RPC inner");
-            let disconnect_task = tauri::async_runtime::spawn(async move {
-                let client_option = {
-                    let mut client_guard = get_discord_client().lock().unwrap();
-                    // Take the client out, leaving None in its place
-                    client_guard.take()
-                    // MutexGuard is dropped here at the end of scope
-                };
-                if let Some(client) = client_option {
-                    client.discord.disconnect().await;
-                    println!("Disconnected from Discord RPC inner");
-                }
-            });
-            // disconnect_task.abort();
-        });
-    });
-
-    app.listen(event_disconnect, move |_| {
-        println!("Disconnecting from Discord RPC...");
-        task.abort();
-    });
-}
-
 async fn fetch_gamelist(url: &str) -> Result<tauri::ipc::Response, String> {
     let request = async {
         tauri_plugin_http::reqwest::Client::builder()
@@ -485,7 +400,8 @@ pub fn run() {
             updater::remove_update_token,
             updater::check_for_update,
             updater::install_update,
-            connect_to_discord_rpc_3,
+            discord::connect_to_discord,
+            discord::disconnect_from_discord,
             run_background_process,
             fetch_gamelist_gh_mirror,
             fetch_gamelist_from_discord
