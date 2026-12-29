@@ -12,7 +12,12 @@ https://github.com/user-attachments/assets/de904123-07df-41a9-8db1-ff05cc7ccc9b
 
 ### Windows
 
-Download the zip from the [Releases](https://github.com/meowinthishoe/discord-quest-completer/releases) page, extract it and open `discord-quest-completer.exe`. Windows may warn about an unknown publisher, because the app isn't signed.
+Go to the [Releases](https://github.com/meowinthishoe/discord-quest-completer/releases/latest) page and download one of these:
+
+- **`discord-quest-completer-setup-<version>.exe`**: installs the app and adds it to the Start menu. It doesn't need administrator rights.
+- **`discord-quest-completer-win32-x64-<version>.zip`**: runs without installing. Extract it and open `discord-quest-completer.exe`.
+
+Windows may warn about an unknown publisher, because the app isn't signed. Click "More info" and then "Run anyway" to open it.
 
 Alternatively, you can follow the [development setup instructions](#-development-setup) to build the app from source.
 
@@ -28,14 +33,15 @@ Alternatively, you can follow the [development setup instructions](#-development
 
 ## Uninstall
 
-To uninstall the app, simply go to the folder where you extracted or placed the app and delete it's folder and thats it.
+If you used the setup, remove the app under "Installed apps" in the Windows settings.
+
+If you used the zip, simply go to the folder where you extracted or placed the app and delete it's folder and thats it.
 
 The content of the folder may look like this:
 
 ```text
 discord-quest-completer/
 ├── discord-quest-completer.exe (main app)
-├── WebView2Loader.dll
 ├── data/ 
 │   ├── src-win.exe (runner dummy template)
 ├── games/

@@ -1,6 +1,6 @@
 name: 'publish'
 
-# Publishes a release when the version in package.json has none yet.
+# Publishes a release when the version in package.json has none yet, or adds the files it lacks.
 # On pull requests that change this file, everything but the publishing itself runs.
 on:
   push:
@@ -25,26 +25,30 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-      is_new: ${{ steps.version.outputs.is_new }}
+      is_incomplete: ${{ steps.version.outputs.is_incomplete }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Look for a release of this version
+      - name: Look for the files of this version
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The app compares this with its own version to find updates
           version=$(jq -r .version package.json)
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
-          if grep -qxF "v$version" <<< "$releases"; then is_new=false; else is_new=true; fi
-          echo "Version $version, new: $is_new"
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"v$version\") | .assets[].name")
+          is_incomplete=false
+          for file in "discord-quest-completer-win32-x64-$version.zip" "discord-quest-completer-setup-$version.exe"; do
+            grep -qxF "$file" <<< "$published" || is_incomplete=true
+          done
+          echo "Version $version, incomplete: $is_incomplete"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "is_new=$is_new" >> "$GITHUB_OUTPUT"
+          echo "is_incomplete=$is_incomplete" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
-    if: needs.version.outputs.is_new == 'true' || github.event_name == 'pull_request'
+    if: needs.version.outputs.is_incomplete == 'true' || github.event_name == 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,12 +90,14 @@ jobs:
         run: cargo test --lib --manifest-path src-tauri/Cargo.toml
 
       - name: Build the app
-        run: pnpm tauri build --no-bundle
+        run: pnpm tauri build --bundles nsis
 
-      - name: Check that the app and the game window open
+      - name: Check that the installed app and the game window open
         shell: pwsh
         run: |
-          $folder = "src-tauri/target/release"
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup -ArgumentList "/S" -Wait
+          $folder = "$env:LOCALAPPDATA/Discord Quest Completer"
           foreach ($program in "$folder/data/src-win.exe", "$folder/discord-quest-completer.exe") {
             $process = Start-Process (Resolve-Path $program) -ArgumentList "--title", "Test" -PassThru
             Start-Sleep -Seconds 8
@@ -111,6 +117,13 @@ jobs:
             src-tauri/target/release/discord-quest-completer.exe
             src-tauri/target/release/data/
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          retention-days: 3
+          if-no-files-found: error
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+
   release:
     needs: [version, build]
     runs-on: ubuntu-latest
@@ -119,6 +132,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       NAME: discord-quest-completer-win32-x64-${{ needs.version.outputs.version }}
+      SETUP: discord-quest-completer-setup-${{ needs.version.outputs.version }}.exe
     steps:
       - uses: actions/checkout@v4
 
@@ -127,29 +141,46 @@ jobs:
           name: app
           path: build/${{ env.NAME }}
 
-      - name: Create the zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup
+          path: setup
+
+      - name: Prepare the files
         run: |
           test -f "build/$NAME/discord-quest-completer.exe"
           test -f "build/$NAME/data/src-win.exe"
           cp LICENSE "build/$NAME/"
+          mv setup/*-setup.exe "build/$SETUP"
           cd build
           zip -r "$NAME.zip" "$NAME"
+          ls -l
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.NAME }}
           retention-days: 3
-          path: build/${{ env.NAME }}.zip
+          path: |
+            build/${{ env.NAME }}.zip
+            build/${{ env.SETUP }}
 
       - name: Publish the release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Files that are published already are never replaced
+          if published=$(gh release view "v$VERSION" --json assets --jq '.assets[].name'); then
+            for file in "$NAME.zip" "$SETUP"; do
+              grep -qxF "$file" <<< "$published" || gh release upload "v$VERSION" "build/$file"
+            done
+            exit
+          fi
+
           cat > notes.md <<'EOF'
-          Download the zip below, extract it and open `discord-quest-completer.exe`. If you already have the app, use "Check for updates" in its settings.
+          Download and open the setup `.exe` below. If you don't want to install anything, extract the zip instead and open `discord-quest-completer.exe`. If you already have the app, use "Check for updates" in its settings.
 
           This tool is intended for educational purposes and personal use. Please respect Discord's terms of service and game publishers' rights. The creators and maintainers are not liable for any damages, account suspensions, or other consequences that may arise from using it. Use at your own risk. This project is not affiliated with, endorsed by, or connected to Discord in any way.
           EOF
-          gh release create "v$VERSION" "build/$NAME.zip" --target "$GITHUB_SHA" \
+          gh release create "v$VERSION" "build/$NAME.zip" "build/$SETUP" --target "$GITHUB_SHA" \
             --title "v$VERSION" --notes-file notes.md --generate-notes
