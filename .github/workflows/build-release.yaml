@@ -88,6 +88,20 @@ jobs:
       - name: Build the app
         run: pnpm tauri build --no-bundle
 
+      - name: Check that the app and the game window open
+        shell: pwsh
+        run: |
+          $folder = "src-tauri/target/release"
+          foreach ($program in "$folder/data/src-win.exe", "$folder/discord-quest-completer.exe") {
+            $process = Start-Process (Resolve-Path $program) -ArgumentList "--title", "Test" -PassThru
+            Start-Sleep -Seconds 8
+            $process.Refresh()
+            if ($process.HasExited) { throw "$program closed by itself with code $($process.ExitCode)" }
+            if ($process.MainWindowHandle -eq 0) { throw "$program has no window" }
+            Write-Host "$program is open with the title '$($process.MainWindowTitle)'"
+            Stop-Process -Id $process.Id -Force
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: app
