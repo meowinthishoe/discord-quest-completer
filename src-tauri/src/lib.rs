@@ -12,6 +12,7 @@ use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
 mod folder;
 mod rpc;
 mod runner;
+mod updater;
 
 use folder::{game_folder_path, plan_folder_rename, rename_folder};
 
@@ -25,6 +26,14 @@ fn get_discord_client() -> &'static Mutex<Option<rpc::Client>> {
 // Processes started by this app, keyed by the full path of their executable
 static RUNNING_GAMES: LazyLock<Mutex<HashMap<PathBuf, Child>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn is_any_game_running() -> bool {
+    RUNNING_GAMES
+        .lock()
+        .unwrap()
+        .values_mut()
+        .any(|game| matches!(game.try_wait(), Ok(None)))
+}
 
 fn runner_resource_name() -> &'static str {
     #[cfg(target_os = "windows")]
@@ -459,6 +468,8 @@ async fn fetch_gamelist_from_discord() -> Result<tauri::ipc::Response, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::clean_up();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
@@ -469,6 +480,11 @@ pub fn run() {
             plan_folder_rename,
             rename_folder,
             stop_process,
+            updater::has_update_token,
+            updater::save_update_token,
+            updater::remove_update_token,
+            updater::check_for_update,
+            updater::install_update,
             connect_to_discord_rpc_3,
             run_background_process,
             fetch_gamelist_gh_mirror,

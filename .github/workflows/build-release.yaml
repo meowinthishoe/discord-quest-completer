@@ -97,10 +97,13 @@ jobs:
     needs: build-tauri
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: get version
         id: extract_version
         run: |
-          version=$(date +"%Y.%m.%d")
+          # The app compares this with its own version to find updates
+          version=$(jq -r .version package.json)
           echo "version=$version" >> $GITHUB_ENV
         shell: bash
 
@@ -135,10 +138,10 @@ jobs:
         id: create_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.version }}
+          tag_name: v${{ env.version }}
           name: Pre-Release ${{ env.version }}
           body: |
-            ![GitHub Downloads (specific asset, specific tag)](https://img.shields.io/github/downloads/${{ github.repository }}/${{ env.version }}/${{ env.win_build_release_dir }}.zip)
+            ![GitHub Downloads (specific asset, specific tag)](https://img.shields.io/github/downloads/${{ github.repository }}/v${{ env.version }}/${{ env.win_build_release_dir }}.zip)
 
             #### Disclaimer
             This tool is intended for educational purposes and personal use. Please respect Discord's terms of service and game publishers' rights when using this application.  
