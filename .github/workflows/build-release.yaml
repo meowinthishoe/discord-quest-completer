@@ -92,7 +92,6 @@ jobs:
             src-tauri/target/release/discord-quest-completer.exe
             src-tauri/target/release/bundle/
             src-tauri/target/release/data/
-            src-tauri/target/release/resources/
 
   release:
     needs: build-tauri
@@ -119,7 +118,6 @@ jobs:
           mkdir -p ./build/${{ env.win_build_release_dir }}
           cp tauri-win-release/discord-quest-completer.exe ./build/${{ env.win_build_release_dir }}/
           cp -r tauri-win-release/data/ ./build/${{ env.win_build_release_dir }}/
-          cp -r tauri-win-release/resources/ ./build/${{ env.win_build_release_dir }}/
           zip -r ./build/${{ env.win_build_release_dir }}.zip ./build/${{ env.win_build_release_dir }}
           echo "win_build_release_dir=${{ env.win_build_release_dir }}" >> $GITHUB_ENV
 
@@ -140,7 +138,7 @@ jobs:
           tag_name: ${{ env.version }}
           name: Pre-Release ${{ env.version }}
           body: |
-            ![GitHub Downloads (specific asset, specific tag)](https://img.shields.io/github/downloads/markterence/discord-quest-completer/${{ env.version }}/${{ env.win_build_release_dir }}.zip)
+            ![GitHub Downloads (specific asset, specific tag)](https://img.shields.io/github/downloads/${{ github.repository }}/${{ env.version }}/${{ env.win_build_release_dir }}.zip)
 
             #### Disclaimer
             This tool is intended for educational purposes and personal use. Please respect Discord's terms of service and game publishers' rights when using this application.  
