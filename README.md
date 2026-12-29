@@ -89,6 +89,26 @@ EBWebView
 - Simulate playing verified Discord games without intalling a full game!
 - Complete Discord Quests requiring 15-minute gameplay (not yet tested for Stream the game Quests)
 - Only Discord Verified games are supported. The application fetches a list of games that Discord can automatically detect.
+- Add your own executable path to a game. Discord no longer lists one for most newer games, so you can enter it yourself.
+- Run a program of your choice instead of the built-in window. It is copied to the folder and file name the game needs, and the original isn't changed.
+
+### Games without an executable
+
+1. Search for the game and add it to your list.
+2. Select it and enter the path under "Add an executable path", for example `Game Folder/Binaries/Win64/game.exe`. A full path such as `C:\Games\...` works too.
+3. Press "Play". Paths you add are kept when you restart the app.
+
+### Choosing the folder
+
+"When I press Play" decides what happens to the folder Discord looks for:
+
+- **Create a new folder**: the app creates it inside its own `games/` folder.
+- **Rename a folder I choose**: the app renames your folder to the name the game needs and puts the program in it. It shows the old and new name and asks you first, and never renames over another folder.
+- **Tell me how to do it myself**: the app only shows the folder and file name to use. Click them to copy.
+
+### Using your own program
+
+Press "Choose program" and pick an `.exe`. This replaces renaming and moving files by hand. Only that one file is copied, so choose a program that runs without other files next to it, and one that stays open.
 
 ## ⚙️ How It Works
 
@@ -140,15 +160,15 @@ The dummy game executale files used by this program are placed in a folder calle
 
 ### 🐧 Linux and 🍎 MacOS Support?
 
-_TL;DR: Linux and macOS are not supported._
+_TL;DR: Linux and macOS are experimental. Only Windows has pre-built releases._
 
-Currently, only Windows is supported. I will try to add Linux support if I can. I don't have a macOS machine to test on, so macOS support is not going to happen.
+There are dummy game runners for Linux (`src-linux`, needs GTK 4) and macOS (`src-darwin`), but you have to build the app from source to use them. Whether Discord detects the dummy game on these platforms isn't guaranteed.
 
-The reason for not having Linux and macOS support right now is that I want to make sure the dummy game runner has a minimal size — around 100KB or less for each platform.  
+The reason Linux and macOS support has been slow is that I want to make sure the dummy game runner has a minimal size — around 100KB or less for each platform.  
 For Windows, for example, I used Rust and the `windows` crate to access the Win32 API and create a dummy window. This compiles to a small 136KB executable.  
 I also tried a C# .NET app, which is fantastically small — only 7KB — but it may require the end-user to install the .NET 4.7 Runtime.
 
-For Linux, I don’t know where to start yet. I will try to explore more options to keep the runner binary small. It’s also a pain (Wine, Proton, etc. How does Discord detection even work on Linux? LMAO — same for macOS).  
+For Linux, I will try to explore more options to keep the runner binary small. It’s also a pain (Wine, Proton, etc. How does Discord detection even work on Linux? LMAO — same for macOS).  
 Additionally, if you are trying to run the windows build trough Wine in Linux, some of the dependencies such as Microsoft WebView2 somewhat problematic to install and get running.
 
 ---
@@ -179,10 +199,10 @@ Install dependencies for the Vue.js frontend using pnpm
 pnpm install
 ```
 
-Make sure to build and copy the dummy game binary from `src-win` and is add it on tauri application's "resources" folder.
+Build the dummy game binary for your platform and copy it to the tauri application's "resources" folder.
 
 ```bash
-pnpm build:runner:win && pnpm copy:runner:win
+pnpm sync:runner
 ```
 
 Then run the Tauri dev command to start the development server.
@@ -191,7 +211,11 @@ Then run the Tauri dev command to start the development server.
 pnpm tauri dev
 ```
 
-- Also, get the list of detecatable games from the Discord API: `GET /api/applications/detectable` or `GET /api/:version/applications/detectable` and place the JSON file in `src/assets/gamelist.json`
+To refresh the bundled list of detectable games (`src/assets/gamelist.json`) from the Discord API:
+
+```bash
+pnpm update:gamelist
+```
 
 
 ---

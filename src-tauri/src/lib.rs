@@ -1,13 +1,19 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 use once_cell::sync::OnceCell;
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::process::Child;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
 
+mod folder;
 mod rpc;
 mod runner;
+
+use folder::{game_folder_path, plan_folder_rename, rename_folder};
 
 // Global static instance of the Discord client
 static DISCORD_CLIENT: OnceCell<Mutex<Option<rpc::Client>>> = OnceCell::new();
@@ -15,6 +21,10 @@ static DISCORD_CLIENT: OnceCell<Mutex<Option<rpc::Client>>> = OnceCell::new();
 fn get_discord_client() -> &'static Mutex<Option<rpc::Client>> {
     DISCORD_CLIENT.get_or_init(|| Mutex::new(None))
 }
+
+// Processes started by this app, keyed by the full path of their executable
+static RUNNING_GAMES: LazyLock<Mutex<HashMap<PathBuf, Child>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn runner_resource_name() -> &'static str {
     #[cfg(target_os = "windows")]
@@ -38,15 +48,6 @@ fn bundle_binary_name(app_name: &str) -> String {
         .strip_suffix(".app")
         .unwrap_or(app_name)
         .to_string()
-}
-
-fn game_folder_path(exe_dir: &Path, path: &str, app_id: i64) -> PathBuf {
-    let normalized_path = Path::new(path).to_string_lossy().to_string();
-
-    exe_dir
-        .join("games")
-        .join(app_id.to_string())
-        .join(normalized_path)
 }
 
 fn resolve_runner_template(handle: &AppHandle) -> Result<PathBuf, String> {
@@ -112,17 +113,7 @@ fn make_macos_app_bundle(
     Ok(target_executable_path)
 }
 
-fn launch_executable_path(game_folder_path: &Path, executable_name: &str) -> PathBuf {
-    if is_app_bundle(executable_name) {
-        game_folder_path
-            .join(executable_name)
-            .join("Contents/MacOS")
-            .join(bundle_binary_name(executable_name))
-    } else {
-        game_folder_path.join(executable_name)
-    }
-}
-
+#[cfg(not(target_os = "linux"))]
 fn stop_process_name(exec_name: &str) -> String {
     if is_app_bundle(exec_name) {
         bundle_binary_name(exec_name)
@@ -141,16 +132,12 @@ async fn create_fake_game(
     handle: tauri::AppHandle,
     path: &str,
     executable_name: &str,
-    path_len: i64,
     app_id: i64,
     display_name: Option<String>,
+    program_path: Option<PathBuf>,
+    base_folder: Option<PathBuf>,
 ) -> Result<String, String> {
-    // Must create in the same directory as the executable to avoid permission issues
-    // Get the executable directory to look for config file
-    let exe_path: std::path::PathBuf = env::current_exe().unwrap_or_default();
-    let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new(""));
-
-    let game_folder_path = game_folder_path(exe_dir, path, app_id);
+    let game_folder_path = game_folder_path(path, executable_name, app_id, base_folder)?;
 
     println!("Game folder path: {:?}", game_folder_path);
     println!(
@@ -165,7 +152,12 @@ async fn create_fake_game(
         Err(e) => return Err(format!("Failed to create game folder: {}", e)),
     };
 
-    let resource_path = resolve_runner_template(&handle)?;
+    // Copy the program chosen by the user, or the built-in dummy window by default
+    let resource_path = match program_path {
+        Some(program) if program.is_file() => program,
+        Some(program) => return Err(format!("Program not found: {}", program.display())),
+        None => resolve_runner_template(&handle)?,
+    };
     println!("Creating dummy game executable from: {:?}", resource_path);
 
     if is_app_bundle(executable_name) {
@@ -186,6 +178,10 @@ async fn create_fake_game(
     }
 
     let target_executable_path = game_folder_path.join(executable_name);
+    // Copying a file onto itself would empty it
+    if folder::is_same_file(&resource_path, &target_executable_path) {
+        return Ok(format!("Already in place: {:?}", target_executable_path));
+    }
     match fs::copy(&resource_path, &target_executable_path) {
         Ok(_) => {
             #[cfg(unix)]
@@ -232,13 +228,11 @@ async fn run_background_process(
     name: &str,
     path: &str,
     executable_name: &str,
-    path_len: i64,
     app_id: i64,
+    is_custom_program: bool,
+    base_folder: Option<PathBuf>,
 ) -> Result<String, String> {
-    let exe_path = env::current_exe().unwrap_or_default();
-    let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new(""));
-
-    let game_folder_path = game_folder_path(exe_dir, path, app_id);
+    let game_folder_path = game_folder_path(path, executable_name, app_id, base_folder)?;
 
     if is_app_bundle(executable_name) {
         #[cfg(target_os = "macos")]
@@ -255,11 +249,14 @@ async fn run_background_process(
         }
     }
 
-    let executable_path = launch_executable_path(&game_folder_path, executable_name);
-    
+    let executable_path = game_folder_path.join(executable_name);
+
     let mut cmd = std::process::Command::new(&executable_path);
-    cmd.args(["--title", name])
-       .current_dir(game_folder_path);
+    cmd.current_dir(game_folder_path);
+    // Only the built-in dummy window understands this argument
+    if !is_custom_program {
+        cmd.args(["--title", name]);
+    }
     
     // Platform-specific process spawning
     #[cfg(unix)]
@@ -269,13 +266,37 @@ async fn run_background_process(
     }
     
     match cmd.spawn() {
-        Ok(_) => Ok("Process started successfully".to_string()),
+        Ok(child) => {
+            RUNNING_GAMES.lock().unwrap().insert(executable_path, child);
+            Ok("Process started successfully".to_string())
+        }
         Err(e) => Err(format!("Failed to start process: {}", e)),
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn stop_process(exec_name: String) -> Result<(), String> {
+async fn stop_process(
+    exec_name: String,
+    path: String,
+    app_id: i64,
+    base_folder: Option<PathBuf>,
+) -> Result<(), String> {
+    // Stop the exact process this app started, so a real game with the same name is left alone
+    let executable_path = game_folder_path(&path, &exec_name, app_id, base_folder)?.join(&exec_name);
+    let child = RUNNING_GAMES.lock().unwrap().remove(&executable_path);
+    if let Some(mut child) = child {
+        // Already closed by the user
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return Ok(());
+        }
+        child
+            .kill()
+            .and_then(|_| child.wait())
+            .map_err(|e| format!("Failed to stop process: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "linux"))]
     let process_name = stop_process_name(&exec_name);
 
     #[cfg(target_os = "windows")]
@@ -327,24 +348,9 @@ async fn stop_process(exec_name: String) -> Result<(), String> {
             ))
         }
     }
-    #[cfg(target_os = "linux")]
-    {
-        let output = std::process::Command::new("pkill")
-            .arg("-f")
-            .arg(&exec_name)
-            .output()
-            .map_err(|e| format!("Failed to execute pkill: {}", e))?;
 
-        if output.status.success() || output.status.code() == Some(1) {
-            // pkill returns 1 if no processes were killed, which is fine
-            Ok(())
-        } else {
-            Err(format!(
-                "Failed to stop process: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ))
-        }
-    }
+    #[cfg(target_os = "linux")]
+    Err("Process is not running".to_string())
 }
 
 /// Usage: Calling from JS:
@@ -423,16 +429,32 @@ fn connect_to_discord_rpc_3(handle: AppHandle, activity_json: String, action: St
     });
 }
 
-#[tauri::command(rename_all = "snake_case")]
-async fn fetch_gamelist_gh_mirror() -> tauri::ipc::Response {
-    let res = tauri_plugin_http::reqwest::get("https://markterence.github.io/discord-quest-completer/detectable.json").await;
-    tauri::ipc::Response::new(res.unwrap().text().await.unwrap())
+async fn fetch_gamelist(url: &str) -> Result<tauri::ipc::Response, String> {
+    let request = async {
+        tauri_plugin_http::reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()?
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await
+    };
+    request
+        .await
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| format!("{:?}", e))
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn fetch_gamelist_from_discord() -> tauri::ipc::Response {
-    let res = tauri_plugin_http::reqwest::get("https://discord.com/api/applications/detectable").await;
-    tauri::ipc::Response::new(res.unwrap().text().await.unwrap())
+async fn fetch_gamelist_gh_mirror() -> Result<tauri::ipc::Response, String> {
+    fetch_gamelist("https://markterence.github.io/discord-quest-completer/detectable.json").await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn fetch_gamelist_from_discord() -> Result<tauri::ipc::Response, String> {
+    fetch_gamelist("https://discord.com/api/v10/applications/detectable").await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -444,6 +466,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             create_fake_game,
+            plan_folder_rename,
+            rename_folder,
             stop_process,
             connect_to_discord_rpc_3,
             run_background_process,

@@ -7,6 +7,8 @@ on:
 
 jobs:
   pages_deploy:
+    # The app reads the mirror published by the original repository, so copies don't need their own
+    if: github.repository == 'markterence/discord-quest-completer'
     # Required permissions for GitHub Pages deployment
     permissions:
       contents: read

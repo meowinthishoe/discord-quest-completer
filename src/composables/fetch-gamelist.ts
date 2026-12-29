@@ -1,5 +1,4 @@
 import { Game } from '@/types/types';
-import { fetch, ClientOptions } from '@tauri-apps/plugin-http';
 import { tryOnMounted, useAsyncState } from '@vueuse/core';
 import { ref, watch } from 'vue';
 import { message } from '@tauri-apps/plugin-dialog'; 
@@ -81,6 +80,7 @@ export function useFetchGameList() {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     async function fetchGameList() { 
         allFetchDone.value = false;
+        fetchError.value = null;
         addLog('Fetching game list...');
         // try fetching from the Github mirror first, then Discord. Use bundled as fallback.
         try {
@@ -89,17 +89,13 @@ export function useFetchGameList() {
             addLog('error', 'Error executing fetch for GitHub mirror or bundled game list.');
         }
 
-        if (errorGH.value) { 
-            fetchError.value = 'Error fetching game list from GitHub mirror.';
-            addLog('error','Error fetching game list from GitHub mirror');
+        // The mirror serves an empty object when its last update failed, so check the content as well.
+        if (errorGH.value || !isValidGameList(gameListGHMirror.value)) {
+            addLog('error', `Error fetching game list from GitHub mirror: ${errorGH.value ?? 'invalid response'}`);
             await executeDiscord();
-            if (errorDiscord.value) {
-                fetchError.value = 'Error fetching game list from Discord.';
-                addLog('error','Error fetching game list from Discord:');
-                if (errorBundled.value) {
-                    fetchError.value = 'Error fetching bundled game list.';
-                    addLog('error','Error fetching bundled game list:');
-                }
+            if (errorDiscord.value || !isValidGameList(gameListFromDiscord.value)) {
+                addLog('error', `Error fetching game list from Discord: ${errorDiscord.value ?? 'invalid response'}`);
+                fetchError.value = 'Using the list that came with the app, so recent games may be missing.';
             }
         }
         // silently log error for bundled, as it's the last resort.
@@ -108,7 +104,7 @@ export function useFetchGameList() {
         }
 
         if (fetchError.value) {
-            await message('There was an error fetching the latest game list.' + fetchError.value, {
+            await message('Could not fetch the latest game list. ' + fetchError.value, {
                 title: 'Game List Fetch Error',
                 kind: 'error',
                 buttons: {

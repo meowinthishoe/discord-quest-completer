@@ -8,6 +8,12 @@ export interface GameExecutable {
   segments?: number;
   is_running?: boolean;
   is_installed?: boolean;
+  /** Added by the user rather than listed by Discord. */
+  is_custom?: boolean;
+  /** Program that was copied when it was installed, empty for the built-in window. */
+  installed_program?: string;
+  /** Folder its path is relative to, unset when it is in the app's own `games` folder. */
+  base_folder?: string | null;
 }
 export interface Game {
     uid?: string;

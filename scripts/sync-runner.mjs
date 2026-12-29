@@ -5,7 +5,7 @@ const isWindows = process.platform === "win32";
 const isDarwin = process.platform === "darwin";
 
 function run(command, args) {
-  const result = spawnSync(command, args, { stdio: "inherit", shell: false });
+  const result = spawnSync(command, args, { stdio: "inherit", shell: isWindows });
   if (result.status !== 0) {
     process.exit(result.status ?? 1);
   }
@@ -17,6 +17,9 @@ if (isWindows) {
 } else if (isDarwin) {
   run("pnpm", ["run", "build:runner:darwin"]);
   run("pnpm", ["run", "copy:runner:darwin"]);
+} else if (process.platform === "linux") {
+  run("pnpm", ["run", "build:runner:linux"]);
+  run("pnpm", ["run", "copy:runner:linux"]);
 } else {
   console.error(`Unsupported platform for runner sync: ${process.platform}`);
   process.exit(1);

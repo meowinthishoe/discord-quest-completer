@@ -10,13 +10,15 @@ import IconVerified from '@/components/IconVerified.vue';
 import { isEmpty } from 'lodash-es';
 import GameExecutables from '@/components/GameExecutables.vue';
 import { GameActionsKey } from '@/constants/constants';
-import { path } from '@tauri-apps/api';
 import { emit } from '@tauri-apps/api/event';
 import { useFetchGameList } from '@/composables/fetch-gamelist';
 import { UseFuseOptions } from '@vueuse/integrations';
 import Fuse from 'fuse.js';
 import { useGlobalState } from '@/composables/app-state';
 import TimedNotification from '@/components/TimedNotification.vue';
+import { useCustomExecutables } from '@/composables/custom-executables';
+import { useCustomProgram } from '@/composables/custom-program';
+import { useGameFolder } from '@/composables/game-folder';
 
 type DialogKey =
     'none' | 
@@ -38,6 +40,10 @@ const {
     allFetchDone,
 } = useFetchGameList()
 const { addLog } = useGlobalState();
+const { getCustomExecutables } = useCustomExecutables();
+const { customProgram } = useCustomProgram();
+const { folderMode, renameForExecutable } = useGameFolder();
+const launchError = ref('');
 const shouldShowNotificationContainer = computed(() => {
     return isLoadingGH.value || isLoadingDiscord.value || isLoadingBundled.value ||
            (isReadyGH.value || isReadyDiscord.value || isReadyBundled.value);
@@ -130,7 +136,12 @@ function addGameToList(game: Game) {
     if (!gameList.value.some(g => g.id === game.id)) {
         gameList.value.push({
             uid: randomString(),
-            ...game
+            ...game,
+            // Copied so that changes don't leak into the searchable game list
+            executables: [
+                ...game.executables.map(exe => ({ ...exe })),
+                ...getCustomExecutables(game.id),
+            ],
         });
     }
 
@@ -152,6 +163,7 @@ function removeGameFromList(game: Game) {
 function selectGame(game: Game) {
     // selectedGame.value = game;
     selectedGameId.value = game?.uid;
+    launchError.value = '';
     searchResultsIsOpen.value = false;
 }
 
@@ -176,8 +188,11 @@ function isExecutableRunning(executable: GameExecutable) {
     return executable.is_running ?? false;
 }
 function isGameExecutableInstalled(executable: GameExecutable) {
-    // Check if the executable is installed
-    return executable.is_installed ?? false;
+    // Must be installed again if another program or folder was chosen since
+    return (executable.is_installed ?? false)
+        && executable.installed_program === customProgram.value
+        && folderMode.value === 'create'
+        && !executable.base_folder;
 }
 
 function isGameInstalled(game: Game | null) {
@@ -198,18 +213,25 @@ async function createDummyGame(game: Game | null, executable: GameExecutable) {
     const gameToInstall = gameList.value.find(g => g.uid === gameUid);
     const executableItem = gameToInstall?.executables.find(exe => exe.name === executable.name);
     if (gameToInstall && executableItem) {
+        const baseFolder = folderMode.value === 'rename' ? await renameForExecutable(executable) : null;
+        if (folderMode.value === 'rename' && baseFolder === null) {
+            return false;
+        }
         const payload =  { 
             path: executable.path,
             executable_name: executable.filename,
-            path_len: executable.segments,
             app_id: Number(gameToInstall.id),
             display_name: gameToInstall.name,
+            program_path: customProgram.value || null,
+            base_folder: baseFolder,
         }
         console.log(payload);
         const result = await invoke('create_fake_game', payload)
         console.log('Game created:', result);
         gameToInstall.is_installed = true;
         executableItem.is_installed = true;
+        executableItem.installed_program = customProgram.value;
+        executableItem.base_folder = baseFolder;
         return true;
     }
 }
@@ -219,13 +241,19 @@ async function installAndPlay({game, executable}: {game: Game, executable: GameE
     if (!game) {
         return;
     }
-    const gameCreated = await createDummyGame(game, executable);
-    if (gameCreated) {
-        playGame({game, executable});
-    } else {
-        console.error('Failed to create game');
-        addLog('error', 'Failed to create game');
+    launchError.value = '';
+    try {
+        const created = await createDummyGame(game, executable);
+        if (!created) {
+            return;
+        }
+    } catch (error) {
+        console.error('Failed to create game:', error);
+        launchError.value = error instanceof Error ? error.message : String(error);
+        addLog('error', `Failed to create game: ${launchError.value}`);
+        return;
     }
+    await playGame({game, executable});
 }
 // Play game function
 async function playGame({game, executable}: {game: Game, executable: GameExecutable}) {
@@ -233,11 +261,11 @@ async function playGame({game, executable}: {game: Game, executable: GameExecuta
         return;
     }
     const gameUid = game.uid;
+    launchError.value = '';
     try {
         console.log(`Playing game: ${gameUid}`);
         addLog('info', `Playing game: ${game.name}`);
         addLog('info', `Executable: ${executable.name}`);
-        currentlyPlaying.value = game.id;
         // find the game in the list
         const gameToPlay = gameList.value.find(g => g.uid === gameUid);
         const executableItem = gameToPlay?.executables.find(exe => exe.name === executable.name);
@@ -246,18 +274,21 @@ async function playGame({game, executable}: {game: Game, executable: GameExecuta
                 name: game.name,
                 path: executable.path,
                 executable_name: executable.filename,
-                path_len: executable.segments,
                 app_id: Number(gameToPlay.id),
-                exec_path: path.join(executable.path!, executable.filename!),
+                is_custom_program: customProgram.value !== '',
+                base_folder: executableItem.base_folder ?? null,
             } 
             await invoke('run_background_process', payload);
             gameToPlay.is_running = true;
             executableItem.is_running = true; 
+            currentlyPlaying.value = game.id;
         }
         // In a real app, this would invoke a Tauri command to launch the game
        
     } catch (error) {
         console.error('Failed to launch game:', error);
+        launchError.value = String(error);
+        addLog('error', `Failed to launch game: ${error}`);
     }
 }
 
@@ -276,7 +307,10 @@ async function stopPlaying({game, executable}: {game: Game, executable: GameExec
     if (gameToPlay && executableItem) {
         try {
             await invoke('stop_process', {
-                exec_name: executable.filename!
+                exec_name: executable.filename!,
+                path: executable.path,
+                app_id: Number(gameToPlay.id),
+                base_folder: executableItem.base_folder ?? null,
             })
             addLog('info', `Stopped game process: ${game.name}`);
             addLog('info', `Stopped Executable: ${executable.name}`);
@@ -542,7 +576,7 @@ provide<GameActionsProvider>(GameActionsKey, {
                                     </div>
                                     <div class="text-sm text-gray-500 dark:text-gray-400">ID: {{ game.item.id }}</div>
                                     <div class="text-xs text-gray-500 dark:text-gray-400">
-                                        Executables:
+                                        {{ game.item.executables.length > 0 ? 'Executables:' : 'No known executable. Add the game to enter its path.' }}
                                         <ul class="list-disc list-inside">
                                             <li v-for="exe in game.item.executables" :key="exe.name"
                                                 class="text-gray-500 dark:text-gray-400">
@@ -653,6 +687,7 @@ provide<GameActionsProvider>(GameActionsKey, {
                     <!-- divider -->
                     <div class="border-t border-gray-200 dark:border-gray-700 my-4"></div>
 
+                    <p v-if="launchError" class="text-sm text-red-500" role="alert">{{ launchError }}</p>
                     <GameExecutables v-if="selectedGame" :game="selectedGame" 
                         @play="playGame"
                         @stop="stopPlaying"

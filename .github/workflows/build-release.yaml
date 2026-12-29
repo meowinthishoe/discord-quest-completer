@@ -57,20 +57,8 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-index-
 
       - name: Get Game List from Discord API
-        shell: bash
-        run: |
-          # Téléchargement direct depuis l'API Discord
-          curl -L -o src/assets/gamelist.json "https://discord.com/api/v10/applications/detectable"
-          
-          if [ ! -f src/assets/gamelist.json ]; then
-            echo "Failed to download game list from Discord"
-            exit 1
-          fi
-          if [ ! -s src/assets/gamelist.json ]; then
-            echo "Game list is empty"
-            exit 1
-          fi
-      
+        run: node scripts/update-gamelist.mjs
+
       # Build src-win
       - name: Build src-win project x86_64 binary
         if: matrix.platform == 'windows-latest'

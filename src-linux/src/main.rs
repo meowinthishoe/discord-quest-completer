@@ -2,7 +2,6 @@ use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, Box, Button, Label, Orientation};
 use glib::clone;
 use std::env;
-use std::process;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -34,6 +33,8 @@ fn main() {
 
     let app = Application::builder()
         .application_id("me.markterence.discordquestcompleter.runner")
+        // Allow several games to run at the same time
+        .flags(gtk4::gio::ApplicationFlags::NON_UNIQUE)
         .build();
 
     let title_clone = title.clone();
@@ -43,7 +44,8 @@ fn main() {
         build_ui(app, &title_clone, start_hidden_clone);
     });
 
-    app.run();
+    // The arguments are parsed above, GTK would exit on the ones it does not know
+    app.run_with_args::<&str>(&[]);
 }
 
 fn build_ui(app: &Application, title_text: &str, start_hidden: bool) {
