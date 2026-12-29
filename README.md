@@ -66,7 +66,7 @@ Open "Settings" and press "Check for updates". On Windows the app downloads the 
 
 If the repository is private, you need to save a GitHub token there first. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) that can only access this repository, with **Contents: Read-only** as its only permission. It is kept in the Windows Credential Manager and only sent to GitHub.
 
-To publish an update, raise the version in `package.json` and `src-tauri/Cargo.toml`, then publish a release tagged `v<version>` with the zip that the "publish" workflow makes. Drafts are not offered as updates.
+To publish an update, raise the version in `package.json` and `src-tauri/Cargo.toml` and merge it into `main`. The "publish" workflow then builds the app and publishes a release tagged `v<version>`. Merges that leave the version as it is publish nothing.
 
 ### Choosing the folder
 

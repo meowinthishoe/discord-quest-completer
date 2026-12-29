@@ -1,28 +1,51 @@
 name: 'publish'
 
+# Publishes a release when the version in package.json has none yet.
+# On pull requests that change this file, everything but the publishing itself runs.
 on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+    paths:
+      - '.github/workflows/build-release.yaml'
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-tauri:
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: 'windows-latest'
-            args: ''
-            x-target: 'win32-x64'
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is_new: ${{ steps.version.outputs.is_new }}
+    steps:
+      - uses: actions/checkout@v4
 
-    runs-on: ${{ matrix.platform }}
+      - name: Look for a release of this version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The app compares this with its own version to find updates
+          version=$(jq -r .version package.json)
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "v$version" <<< "$releases"; then is_new=false; else is_new=true; fi
+          echo "Version $version, new: $is_new"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_new=$is_new" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.is_new == 'true' || github.event_name == 'pull_request'
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -30,7 +53,7 @@ jobs:
         name: Install pnpm
         with:
           run_install: false
-      
+
       - name: setup node
         uses: actions/setup-node@v4
         with:
@@ -39,121 +62,80 @@ jobs:
 
       - name: install Rust stable
         uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
 
-      - name: Cache Cargo registry
-        uses: actions/cache@v4
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
         with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-registry-
-      
-      - name: Cache Cargo index
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-index-
+          workspaces: |
+            ./src-tauri -> target
+            ./src-win -> target
 
       - name: Get Game List from Discord API
         run: node scripts/update-gamelist.mjs
 
-      # Build src-win
-      - name: Build src-win project x86_64 binary
-        if: matrix.platform == 'windows-latest'
+      - name: Build the game window
         shell: bash
-        run: | 
-          cd src-win
-          cargo build --release --verbose
-          cd ..
-          cp ./src-win/target/release/src-win.exe ./src-tauri/resources/src-win.exe
+        run: |
+          cargo build --release --manifest-path src-win/Cargo.toml
+          cp src-win/target/release/src-win.exe src-tauri/resources/src-win.exe
 
-      - name: Rust cache (Tauri App)
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-    
       - name: install frontend dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Test
+        run: cargo test --lib --manifest-path src-tauri/Cargo.toml
+
+      - name: Build the app
+        run: pnpm tauri build --no-bundle
+
+      - uses: actions/upload-artifact@v4
         with:
-          args: ${{ matrix.args }}
-      
-      - name: Create artifact for release
-        id: create_artifact_for_release
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-win-release
+          name: app
+          retention-days: 3
+          if-no-files-found: error
           path: |
             src-tauri/target/release/discord-quest-completer.exe
-            src-tauri/target/release/bundle/
             src-tauri/target/release/data/
 
   release:
-    needs: build-tauri
+    needs: [version, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NAME: discord-quest-completer-win32-x64-${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: get version
-        id: extract_version
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: build/${{ env.NAME }}
+
+      - name: Create the zip
         run: |
-          # The app compares this with its own version to find updates
-          version=$(jq -r .version package.json)
-          echo "version=$version" >> $GITHUB_ENV
-        shell: bash
+          test -f "build/$NAME/discord-quest-completer.exe"
+          test -f "build/$NAME/data/src-win.exe"
+          cp LICENSE "build/$NAME/"
+          cd build
+          zip -r "$NAME.zip" "$NAME"
 
-      - name: Download artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: tauri-win-release
-          path: tauri-win-release
+          name: ${{ env.NAME }}
+          retention-days: 3
+          path: build/${{ env.NAME }}.zip
 
-      - name: prepare files
+      - name: Publish the release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
-          version: ${{ env.version }}
-          win_build_release_dir: discord-quest-completer-win32-x64-${{ env.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p ./build/${{ env.win_build_release_dir }}
-          cp tauri-win-release/discord-quest-completer.exe ./build/${{ env.win_build_release_dir }}/
-          cp -r tauri-win-release/data/ ./build/${{ env.win_build_release_dir }}/
-          zip -r ./build/${{ env.win_build_release_dir }}.zip ./build/${{ env.win_build_release_dir }}
-          echo "win_build_release_dir=${{ env.win_build_release_dir }}" >> $GITHUB_ENV
+          cat > notes.md <<'EOF'
+          Download the zip below, extract it and open `discord-quest-completer.exe`. If you already have the app, use "Check for updates" in its settings.
 
-      - name: Create Build Artifacts
-        uses: actions/upload-artifact@v4
-        env: 
-          win_build_release_dir: ${{ env.win_build_release_dir }}
-        with:
-          name: ${{ env.win_build_release_dir }}.zip
-          path: | 
-            ./build/${{ env.win_build_release_dir }}.zip
-            tauri-win-release/bundle/**/*
-
-      - name: Create and Upload Release
-        id: create_release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.version }}
-          name: Pre-Release ${{ env.version }}
-          body: |
-            ![GitHub Downloads (specific asset, specific tag)](https://img.shields.io/github/downloads/${{ github.repository }}/v${{ env.version }}/${{ env.win_build_release_dir }}.zip)
-
-            #### Disclaimer
-            This tool is intended for educational purposes and personal use. Please respect Discord's terms of service and game publishers' rights when using this application.  
-            
-            The creators and maintainers of this project are not liable for any damages, account suspensions, or other consequences that may arise from using this software. Use at your own risk. This project is not affiliated with, endorsed by, or connected to Discord in any way.
-          append_body: true
-          generate_release_notes: true
-          files: |
-            ./build/${{ env.win_build_release_dir }}.zip
-          prerelease: true
-          draft: true
-        env:
-          version: ${{ env.version }}
-          win_build_release_dir: ${{ env.win_build_release_dir }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          This tool is intended for educational purposes and personal use. Please respect Discord's terms of service and game publishers' rights. The creators and maintainers are not liable for any damages, account suspensions, or other consequences that may arise from using it. Use at your own risk. This project is not affiliated with, endorsed by, or connected to Discord in any way.
+          EOF
+          gh release create "v$VERSION" "build/$NAME.zip" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --notes-file notes.md --generate-notes
