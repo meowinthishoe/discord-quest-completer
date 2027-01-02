@@ -1,5 +1,5 @@
 import { createGlobalState } from '@vueuse/core'
-import { computed, ComputedRef, Ref, ShallowRef, shallowRef } from 'vue'
+import { computed, ComputedRef, Ref, ShallowRef, shallowRef, triggerRef } from 'vue'
 
 export const Pages = {
     HOME: 'home',
@@ -54,6 +54,8 @@ export const useGlobalState = createGlobalState(
       }
       const formattedLog = `${newLog}`;
       logs.value.push({ type: type as 'info' | 'error' | 'warning' | 'debug', message: formattedLog, timestamp: new Date() });
+      // A shallow ref doesn't notice changes inside the array
+      triggerRef(logs);
     }
 
     function clearLogs() {

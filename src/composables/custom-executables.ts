@@ -5,17 +5,24 @@ import type { Game, GameExecutable } from '@/types/types';
 export const useCustomExecutables = createGlobalState(() => {
     const paths = useLocalStorage<Record<string, { name: string; os: string }[]>>('custom-executables', {});
 
-    function getCustomExecutables(gameId: string): GameExecutable[] {
-        return (paths.value[gameId] ?? []).map(({ name, os }) => ({
-            name,
-            os,
-            is_launcher: false,
-            is_custom: true,
-        }));
+    function hasExecutable(game: Game, name: string) {
+        return game.executables.some(exe => exe.name.toLowerCase() === name.toLowerCase());
+    }
+
+    /** The paths added to a game, without the ones Discord has listed since. */
+    function getCustomExecutables(game: Game): GameExecutable[] {
+        return (paths.value[game.id] ?? [])
+            .filter(({ name }) => !hasExecutable(game, name))
+            .map(({ name, os }) => ({
+                name,
+                os,
+                is_launcher: false,
+                is_custom: true,
+            }));
     }
 
     function addCustomExecutable(game: Game, name: string, os: string) {
-        if (game.executables.some(exe => exe.name.toLowerCase() === name.toLowerCase())) {
+        if (hasExecutable(game, name)) {
             throw new Error('This executable is already in the list');
         }
         paths.value[game.id] = [...(paths.value[game.id] ?? []), { name, os }];

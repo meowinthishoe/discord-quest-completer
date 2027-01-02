@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, useTemplateRef, shallowRef, provide, nextTick, triggerRef } from 'vue';
+import { ref, computed, useTemplateRef, shallowRef, provide } from 'vue';
 // import gameListData from '../assets/gamelist.json';
 import { onClickOutside, refDebounced, tryOnMounted } from '@vueuse/core';
 import { useFuse } from '@vueuse/integrations/useFuse'
@@ -55,7 +55,8 @@ const searchResultContainerRef = useTemplateRef<HTMLElement>('searchResultContai
 const dialogMessage = ref('');
 const isDialogOpen = ref(false);
 const dialogKey = ref<DialogKey>('none')
-const isConnectedToRPC = ref(false);
+/** Game shown through the test connection to Discord, which needs no running program. */
+const rpcGameId = ref<string | null>(null);
 const isConnecting = ref(false);
 
 // Search functionality
@@ -65,8 +66,8 @@ const debouncedSearchQuery = refDebounced(searchQuery, 300)
 const searchResultsIsOpen = ref(false);
 const isOnSearchResults = ref(false);
 
-// Game status
-const currentlyPlaying = ref<string | null>(null);
+/** Set while a program is being started or stopped, so that clicking again can't do it twice. */
+const isBusy = ref(false);
 
 
 onClickOutside(searchResultContainerRef, () => {
@@ -118,6 +119,8 @@ const gameList = ref<Game[]>([]);
 // const selectedGame = ref<Game | null>(null);
 const selectedGameId = ref<string | null | undefined>(null);
 
+const currentlyPlaying = computed(() => gameList.value.filter(isGameRunning).map(game => game.name).join(', '));
+
 const selectedGame = computed(() => {
     if (!selectedGameId.value) return null;
     const found = gameList.value.find(g => g.uid === selectedGameId.value);
@@ -141,7 +144,7 @@ function addGameToList(game: Game) {
             // Copied so that changes don't leak into the searchable game list
             executables: [
                 ...game.executables.map(exe => ({ ...exe })),
-                ...getCustomExecutables(game.id),
+                ...getCustomExecutables(game),
             ],
         });
     }
@@ -168,6 +171,10 @@ function selectGame(game: Game) {
     searchResultsIsOpen.value = false;
 }
 
+function isGameRunning(game: Game) {
+    return game.id === rpcGameId.value || game.executables.some(exe => exe.is_running);
+}
+
 function canCreateDummyGame(game: Game | null) {
     if (!game) {
         return false;
@@ -181,7 +188,7 @@ function canPlayGame(game: Game | null) {
         return false;
     }
     // we can only play a game if the game is installed and not running
-    return (game.is_installed && !game.is_running) ?? false;
+    return (game.is_installed && !isGameRunning(game)) ?? false;
 }
 
 function isExecutableRunning(executable: GameExecutable) {
@@ -238,6 +245,18 @@ async function createDummyGame(game: Game | null, executable: GameExecutable) {
 }
 
 
+async function runExclusively(action: () => Promise<void>) {
+    if (isBusy.value) {
+        return;
+    }
+    isBusy.value = true;
+    try {
+        await action();
+    } finally {
+        isBusy.value = false;
+    }
+}
+
 async function installAndPlay({game, executable}: {game: Game, executable: GameExecutable}) {
     if (!game) {
         return;
@@ -280,9 +299,7 @@ async function playGame({game, executable}: {game: Game, executable: GameExecuta
                 base_folder: executableItem.base_folder ?? null,
             } 
             await invoke('run_background_process', payload);
-            gameToPlay.is_running = true;
-            executableItem.is_running = true; 
-            currentlyPlaying.value = game.id;
+            executableItem.is_running = true;
             questTimer.start({
                 key: questTimerKey(gameToPlay, executableItem),
                 gameName: gameToPlay.name,
@@ -295,10 +312,6 @@ async function playGame({game, executable}: {game: Game, executable: GameExecuta
                 },
                 onClosed: () => {
                     executableItem.is_running = false;
-                    gameToPlay.is_running = gameToPlay.executables.some(exe => exe.is_running);
-                    if (!gameToPlay.is_running && currentlyPlaying.value === gameToPlay.id) {
-                        currentlyPlaying.value = null;
-                    }
                 },
             });
         }
@@ -329,8 +342,6 @@ async function stopPlaying({game, executable}: {game: Game, executable: GameExec
     }
     console.log('Stopped playing game');
     const gameUid = game.uid;
-    
-    currentlyPlaying.value = null;
 
     const gameToPlay = gameList.value.find(g => g.uid === gameUid);
     const executableItem = gameToPlay?.executables.find(exe => exe.name === executable.name);
@@ -349,11 +360,8 @@ async function stopPlaying({game, executable}: {game: Game, executable: GameExec
             console.error('Failed to stop game process:', error);
             const errorMessage = (error instanceof Error) ? error.message : String(error);
             addLog('error', 'Failed to stop game process' + errorMessage);
-            // Even if stopping fails, we still update the state
-            gameToPlay.is_running = false;
-            executableItem.is_running = false;
         } finally {
-            gameToPlay.is_running = false;
+            // Even if stopping fails, we still update the state
             executableItem.is_running = false;
         }
     }
@@ -364,7 +372,7 @@ function getExecutables(game: Game) {
 }
 
 async function handleTestRPC(game: Game | null) {
-    let state = isConnectedToRPC.value ? 'disconnect' : 'connect';
+    let state = rpcGameId.value ? 'disconnect' : 'connect';
 
     console.log('Testing RPC for game:', game);
     if (!game && state === 'connect') {
@@ -377,13 +385,7 @@ async function handleTestRPC(game: Game | null) {
     if (state === 'disconnect') {
         await invoke('disconnect_from_discord');
 
-        isConnectedToRPC.value = false;
-        // Another game may be selected by now
-        const shownGame = gameList.value.find(g => g.id === currentlyPlaying.value);
-        if (shownGame) {
-            shownGame.is_running = false;
-        }
-        currentlyPlaying.value = null;
+        rpcGameId.value = null;
         isConnecting.value = false;
         return;
     }
@@ -408,9 +410,7 @@ async function continueRPCRisk(game: Game | null) {
                 }),
             });
             addLog('info', `Shown in ${clients} Discord client(s): ${gameToTest.name}`);
-            isConnectedToRPC.value = true;
-            gameToTest.is_running = true;
-            currentlyPlaying.value = gameToTest.id;
+            rpcGameId.value = gameToTest.id;
         } catch (error) {
             launchError.value = String(error);
             addLog('error', `Failed to connect to Discord: ${error}`);
@@ -670,14 +670,14 @@ provide<GameActionsProvider>(GameActionsKey, {
                                     </div>
                                 </div>
                             </div>
-                            <button @click="removeGameFromList(game)" class="text-red-300 hover:text-red-400"
-                                v-if="!game.is_running"> 
+                            <button @click="removeGameFromList(game)" class="text-red-300 hover:text-red-400 disabled:opacity-60"
+                                v-if="!isGameRunning(game)" :disabled="isBusy">
                                 Remove
                             </button>
                         </div>
                         <div class="flex space-x-2 mt-2">
                             <!-- Previously play button was here -->
-                            <div class="text-sm text-green-500 dark:text-green-400" v-if="game.is_running">
+                            <div class="text-sm text-green-500 dark:text-green-400" v-if="isGameRunning(game)">
                                 Running
                                 <span v-for="(time, i) in questTimesLeft(game)" :key="i">
                                     · {{ time === '0:00' ? 'quest should be done' : `${time} left` }}
@@ -709,7 +709,7 @@ provide<GameActionsProvider>(GameActionsKey, {
                     </div>
                     <button @click="handleTestRPC(selectedGame)"
                         class="w-full py-2 rounded-lg bg-gray-600 hover:bg-gray-700 text-white">
-                        {{ isConnecting ? 'Connecting...' : isConnectedToRPC ? 'Disconnect from Discord' : 'Test RPC' }}
+                        {{ isConnecting ? 'Connecting...' : rpcGameId ? 'Disconnect from Discord' : 'Test RPC' }}
                     </button>
 
                     <!-- <button :disabled="!canCreateDummyGame(selectedGame)" @click="createDummyGame(selectedGame)" class="w-full py-2 rounded-lg"
@@ -725,10 +725,10 @@ provide<GameActionsProvider>(GameActionsKey, {
                     <div class="border-t border-gray-200 dark:border-gray-700 my-4"></div>
 
                     <p v-if="launchError" class="text-sm text-red-500" role="alert">{{ launchError }}</p>
-                    <GameExecutables v-if="selectedGame" :game="selectedGame" 
-                        @play="playGame"
-                        @stop="stopPlaying"
-                        @install_and_play="installAndPlay"
+                    <GameExecutables v-if="selectedGame" :game="selectedGame" :busy="isBusy"
+                        @play="payload => runExclusively(() => playGame(payload))"
+                        @stop="payload => runExclusively(() => stopPlaying(payload))"
+                        @install_and_play="payload => runExclusively(() => installAndPlay(payload))"
                     />
 
                     <!-- <button @click="playGame(selectedGame)" :disabled="!canPlayGame(selectedGame)"
@@ -759,8 +759,7 @@ provide<GameActionsProvider>(GameActionsKey, {
                         Check Discord to see if it displays that you are playing a game.
                     </div>
                     <div v-if="currentlyPlaying" class="text-gray-500 dark:text-gray-400">
-                        Currently playing: <span class="text-green-600"> {{gameList.find(g => g.id ===
-                            currentlyPlaying)?.name }}</span>
+                        Currently playing: <span class="text-green-600">{{ currentlyPlaying }}</span>
                     </div>
                     <div v-else class="text-gray-500 dark:text-gray-400">
                         Not playing any game

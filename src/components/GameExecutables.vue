@@ -42,14 +42,14 @@
                         @click="removeCustomExecutable(game, executable.name)">
                         ✕
                     </button>
-                    <button class="text-white rounded-md px-3 py-1"
+                    <button class="text-white rounded-md px-3 py-1 disabled:opacity-60" :disabled="busy"
                     :class="[
                         {
                             'bg-blue-500 hover:bg-blue-600': !gameActions?.isExecutableRunning(executable),
                             'bg-red-500 hover:bg-red-600': gameActions?.isExecutableRunning(executable),
                         },
                     ]"
-                        @click="handleLaunch(executable)"
+                        @click="handleClick($event, executable)"
                     >
                         {{ gameActions?.isExecutableRunning(executable) ? 'Stop' : folderMode === 'manual' ? 'Steps' : 'Play' }}
                     </button>
@@ -139,6 +139,8 @@ import { isValidPath, normalizeExecutablePath } from '@/utils/executable-path';
 
 const props = defineProps<{
     game: Game
+    /** A program is being started or stopped. */
+    busy: boolean
 }>();
 
 const emit = defineEmits<{
@@ -237,6 +239,13 @@ function getFilename(executable: GameExecutable) {
     const last = executable.name.split(/\\|\//).pop();
     // remove file extension if there was none, just return the last section
     return last;
+}
+
+function handleClick(event: MouseEvent, executable: GameExecutable) {
+    // The second click of a double-click would stop what the first one started
+    if (event.detail <= 1) {
+        handleLaunch(executable);
+    }
 }
 
 function handleLaunch(executable: GameExecutable) {
