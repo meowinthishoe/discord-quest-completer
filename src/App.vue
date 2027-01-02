@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChangelogDialog from './components/ChangelogDialog.vue';
 import MainLayout from './components/MainLayout.vue';
 import { Pages, useGlobalState } from './composables/app-state';
 import HomeView from './pages/HomeView.vue';
@@ -11,6 +12,8 @@ const { page } = appState;
 </script>
 
 <template>
+  <!-- Comes first, it has to look at the saved settings before the pages load them -->
+  <ChangelogDialog />
   <MainLayout>
     <HomeView v-show="page === Pages.HOME"/>
     <Playground v-show="page === Pages.PLAYGROUND"/>
