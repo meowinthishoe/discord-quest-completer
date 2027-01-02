@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "discord-quest-completer"
-version = "26.12.32"
+version = "27.1.2"
 dependencies = [
  "keyring",
  "semver",
