@@ -22,7 +22,6 @@ export interface Game {
     executables: GameExecutable[];
     aliases?: string[];
     themes?: string[];
-    is_running?: boolean;
     is_installed?: boolean;
 }
 
