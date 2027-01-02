@@ -3,9 +3,9 @@ name: Checks
 on:
   pull_request:
     branches: ["main"]
-    paths:
-      - '**/*.rs'
-      - '**/Cargo.toml'
+    paths-ignore:
+      - '**/*.md'
+      - LICENSE
   schedule:
     - cron: "0 0 */2 * *"   # every 2 days at midnight
   workflow_dispatch:
@@ -77,6 +77,9 @@ jobs:
 
       - name: install frontend dependencies
         run: pnpm install
+
+      - name: Test
+        run: cargo test --lib --manifest-path src-tauri/Cargo.toml
 
       - uses: tauri-apps/tauri-action@v0
         env:
