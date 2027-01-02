@@ -68,11 +68,11 @@ discord-quest-completer/
 
 ### Updating the app
 
-Open "Settings" and press "Check for updates". On Windows the app downloads the new version, replaces its own files and restarts. Your `games/` folder and settings are kept.
+Open "Settings" and press "Check for updates". On Windows the app downloads the new version, replaces its own files and restarts. Your `games/` folder and settings are kept. After the update, the app shows what changed.
 
 If the repository is private, you need to save a GitHub token there first. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) that can only access this repository, with **Contents: Read-only** as its only permission. It is kept in the Windows Credential Manager and only sent to GitHub.
 
-To publish an update, raise the version in `package.json` and `src-tauri/Cargo.toml` and merge it into `main`. The "publish" workflow then builds the app and publishes a release tagged `v<version>`. Merges that leave the version as it is publish nothing.
+To publish an update, raise the version in `package.json` and `src-tauri/Cargo.toml`, add a section for it to `CHANGELOG.md` and merge it into `main`. The "publish" workflow then builds the app and publishes a release tagged `v<version>`. Merges that leave the version as it is publish nothing.
 
 ### Choosing the folder
 

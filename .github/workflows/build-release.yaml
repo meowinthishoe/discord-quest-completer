@@ -43,6 +43,10 @@ jobs:
             grep -qxF "$file" <<< "$published" || is_incomplete=true
           done
           echo "Version $version, incomplete: $is_incomplete"
+          if [ "$is_incomplete" = true ] && ! grep -qxF "## $version" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for version $version"
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "is_incomplete=$is_incomplete" >> "$GITHUB_OUTPUT"
 
@@ -156,6 +160,19 @@ jobs:
           zip -r "$NAME.zip" "$NAME"
           ls -l
 
+      - name: Prepare the release notes
+        run: |
+          # The app shows these in its settings before updating
+          awk -v title="## $VERSION" '/^## / { found = ($0 == title); next } found' CHANGELOG.md | sed '/./,$!d' > notes.md
+          grep -q '^- ' notes.md
+          cat >> notes.md <<'EOF'
+
+          Download and open the setup `.exe` below. If you don't want to install anything, extract the zip instead and open `discord-quest-completer.exe`. If you already have the app, use "Check for updates" in its settings.
+
+          This tool is intended for educational purposes and personal use. Please respect Discord's terms of service and game publishers' rights. The creators and maintainers are not liable for any damages, account suspensions, or other consequences that may arise from using it. Use at your own risk. This project is not affiliated with, endorsed by, or connected to Discord in any way.
+          EOF
+          cat notes.md
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.NAME }}
@@ -177,10 +194,5 @@ jobs:
             exit
           fi
 
-          cat > notes.md <<'EOF'
-          Download and open the setup `.exe` below. If you don't want to install anything, extract the zip instead and open `discord-quest-completer.exe`. If you already have the app, use "Check for updates" in its settings.
-
-          This tool is intended for educational purposes and personal use. Please respect Discord's terms of service and game publishers' rights. The creators and maintainers are not liable for any damages, account suspensions, or other consequences that may arise from using it. Use at your own risk. This project is not affiliated with, endorsed by, or connected to Discord in any way.
-          EOF
           gh release create "v$VERSION" "build/$NAME.zip" "build/$SETUP" --target "$GITHUB_SHA" \
             --title "v$VERSION" --notes-file notes.md --generate-notes
